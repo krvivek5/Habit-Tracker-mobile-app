@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
-import type { DayProgress, Habit, Weekday } from "@/components/types";
+import { useEffect, useMemo, useState } from "react";
+import type { DayProgress, Habit, HabitSession } from "@/components/types";
 import { Badge, Card } from "@/components/ui";
 
 function toISODate(d: Date) {
@@ -48,11 +48,70 @@ function MiniBar(props: { label: string; valuePct: number }) {
   );
 }
 
+const SESSIONS_STORAGE_KEY = "gentle-sessions:v1";
+
+function safeParseSessions(value: string | null): HabitSession[] {
+  if (!value) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? (parsed as HabitSession[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function startOfLocalDayMs(d: Date) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+function formatShort(seconds: number) {
+  const m = Math.floor(seconds / 60);
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  if (h <= 0) return `${mm}m`;
+  return `${h}h ${String(mm).padStart(2, "0")}m`;
+}
+
 export default function InsightsScreen(props: {
   habits: Habit[];
   progressByDate: Record<string, DayProgress>;
 }) {
   const today = useMemo(() => new Date(), []);
+  const [sessions, setSessions] = useState<HabitSession[]>([]);
+
+  useEffect(() => {
+    setSessions(safeParseSessions(localStorage.getItem(SESSIONS_STORAGE_KEY)));
+  }, []);
+
+  const timeMetrics = useMemo(() => {
+    const now = new Date();
+    const todayStart = startOfLocalDayMs(now);
+    const weekStart = startOfLocalDayMs(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
+
+    let todaySeconds = 0;
+    let weekSeconds = 0;
+
+    const byHabitWeek: Record<string, number> = {};
+
+    for (const s of sessions) {
+      if (s.endedAt >= todayStart) todaySeconds += s.durationSeconds;
+      if (s.endedAt >= weekStart) {
+        weekSeconds += s.durationSeconds;
+        byHabitWeek[s.habitId] = (byHabitWeek[s.habitId] ?? 0) + s.durationSeconds;
+      }
+    }
+
+    const top = Object.entries(byHabitWeek)
+      .map(([habitId, seconds]) => ({
+        habitId,
+        seconds,
+        name: props.habits.find((h) => h.id === habitId)?.name ?? "Unknown habit",
+      }))
+      .sort((a, b) => b.seconds - a.seconds)
+      .slice(0, 3);
+
+    return { todaySeconds, weekSeconds, top };
+  }, [sessions, props.habits]);
 
   const metrics = useMemo(() => {
     const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -200,6 +259,56 @@ export default function InsightsScreen(props: {
               vs previous week
             </div>
           </Card>
+        </div>
+      </Card>
+
+      <Card className="p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Time invested
+          </div>
+          <Badge>Timer</Badge>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Card className="p-3">
+            <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Today</div>
+            <div className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              {formatShort(timeMetrics.todaySeconds)}
+            </div>
+          </Card>
+          <Card className="p-3">
+            <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Last 7 days</div>
+            <div className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              {formatShort(timeMetrics.weekSeconds)}
+            </div>
+          </Card>
+        </div>
+
+        <div className="mt-4">
+          <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+            Most focused habits (7 days)
+          </div>
+
+          <div className="mt-2 space-y-2">
+            {timeMetrics.top.length === 0 ? (
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                Start a timer session to see focus totals here.
+              </div>
+            ) : (
+              timeMetrics.top.map((h) => (
+                <div
+                  key={h.habitId}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/70 bg-white/70 px-3 py-3 text-sm dark:border-zinc-800/70 dark:bg-zinc-950/50"
+                >
+                  <div className="min-w-0 truncate font-medium text-zinc-900 dark:text-zinc-100">
+                    {h.name}
+                  </div>
+                  <Badge tone="active">{formatShort(h.seconds)}</Badge>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </Card>
 

@@ -48,6 +48,18 @@ function computeTotalSeconds(t: TrackingState, nowMs: number) {
   return Math.max(0, t.accumulatedSeconds + extra);
 }
 
+function startOfLocalDayMs(d: Date) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+function formatShort(seconds: number) {
+  const m = Math.floor(seconds / 60);
+  const h = Math.floor(m / 60);
+  const mm = m % 60;
+  if (h <= 0) return `${mm}m`;
+  return `${h}h ${String(mm).padStart(2, "0")}m`;
+}
+
 export default function TrackingScreen(props: { habits: Habit[] }) {
   const timerHabits = useMemo(() => props.habits.filter((h) => !!h.enableTimer), [props.habits]);
 
@@ -60,7 +72,9 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
     updatedAt: Date.now(),
   }));
 
+  const [sessions, setSessions] = useState<HabitSession[]>([]);
   const [didHydrate, setDidHydrate] = useState(false);
+  const [didHydrateSessions, setDidHydrateSessions] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -80,11 +94,24 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
   }, []);
 
   useEffect(() => {
+    const fromStorage = safeParseSessions(localStorage.getItem(SESSIONS_STORAGE_KEY));
+    setSessions(fromStorage);
+    setDidHydrateSessions(true);
+  }, []);
+
+  useEffect(() => {
     if (!didHydrate) return;
     try {
       localStorage.setItem(TRACKING_STORAGE_KEY, JSON.stringify(tracking));
     } catch {}
   }, [tracking, didHydrate]);
+
+  useEffect(() => {
+    if (!didHydrateSessions) return;
+    try {
+      localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+    } catch {}
+  }, [sessions, didHydrateSessions]);
 
   useEffect(() => {
     if (!tracking.running) return;
@@ -98,6 +125,38 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
   }, [props.habits, tracking.selectedHabitId]);
 
   const totalSeconds = computeTotalSeconds(tracking, nowMs);
+
+  const selectedHabitSessions = useMemo(() => {
+    if (!tracking.selectedHabitId) return [];
+    return sessions.filter((s) => s.habitId === tracking.selectedHabitId);
+  }, [sessions, tracking.selectedHabitId]);
+
+  const timeTotals = useMemo(() => {
+    const now = new Date();
+    const todayStart = startOfLocalDayMs(now);
+    const weekStart = startOfLocalDayMs(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
+
+    const forHabit = (habitId: string | null) => {
+      if (!habitId) return { todaySeconds: 0, weekSeconds: 0, allSeconds: 0 };
+
+      let todaySeconds = 0;
+      let weekSeconds = 0;
+      let allSeconds = 0;
+
+      for (const s of sessions) {
+        if (s.habitId !== habitId) continue;
+        allSeconds += s.durationSeconds;
+
+        const end = s.endedAt;
+        if (end >= todayStart) todaySeconds += s.durationSeconds;
+        if (end >= weekStart) weekSeconds += s.durationSeconds;
+      }
+
+      return { todaySeconds, weekSeconds, allSeconds };
+    };
+
+    return forHabit(tracking.selectedHabitId);
+  }, [sessions, tracking.selectedHabitId]);
 
   function selectHabit(id: string | null) {
     setTracking((t) => ({
@@ -137,43 +196,39 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
   function stopAndSave() {
     if (!tracking.selectedHabitId) return;
 
-    setTracking((t) => {
-      const endedAt = Date.now();
-      const durationSeconds = computeTotalSeconds(t, endedAt);
+    const endedAt = Date.now();
+    const durationSeconds = computeTotalSeconds(tracking, endedAt);
 
-      if (durationSeconds > 0) {
-        try {
-          const prevSessions = safeParseSessions(localStorage.getItem(SESSIONS_STORAGE_KEY));
-          const startedAt = t.startedAt ? endedAt - durationSeconds * 1000 : endedAt - durationSeconds * 1000;
-
-          const next: HabitSession = {
-            id: newId(),
-            habitId: t.selectedHabitId!,
-            startedAt,
-            endedAt,
-            durationSeconds,
-          };
-
-          const capped = [next, ...prevSessions].slice(0, 200);
-          localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(capped));
-        } catch {}
-      }
-
-      return {
-        ...t,
-        running: false,
-        startedAt: null,
-        accumulatedSeconds: 0,
-        lastHabitId: t.selectedHabitId,
-        updatedAt: endedAt,
+    if (durationSeconds > 0) {
+      const next: HabitSession = {
+        id: newId(),
+        habitId: tracking.selectedHabitId,
+        startedAt: endedAt - durationSeconds * 1000,
+        endedAt,
+        durationSeconds,
       };
-    });
+      setSessions((prev) => [next, ...prev].slice(0, 200));
+    }
+
+    setTracking((t) => ({
+      ...t,
+      running: false,
+      startedAt: null,
+      accumulatedSeconds: 0,
+      lastHabitId: t.selectedHabitId,
+      updatedAt: endedAt,
+    }));
   }
 
   function resumeLast() {
     if (!tracking.lastHabitId) return;
     selectHabit(tracking.lastHabitId);
   }
+
+  const recentForSelected = useMemo(
+    () => selectedHabitSessions.slice(0, 8),
+    [selectedHabitSessions]
+  );
 
   return (
     <div className="space-y-4">
@@ -231,6 +286,40 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
       <Card className="p-4">
         <div className="flex items-center justify-between gap-3">
           <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Time totals
+          </div>
+          {selectedHabit ? (
+            <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              {selectedHabit.name}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <Card className="p-3">
+            <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Today</div>
+            <div className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              {formatShort(timeTotals.todaySeconds)}
+            </div>
+          </Card>
+          <Card className="p-3">
+            <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">7 days</div>
+            <div className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              {formatShort(timeTotals.weekSeconds)}
+            </div>
+          </Card>
+          <Card className="p-3">
+            <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">All time</div>
+            <div className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              {formatShort(timeTotals.allSeconds)}
+            </div>
+          </Card>
+        </div>
+      </Card>
+
+      <Card className="p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             Select a habit
           </div>
           <Badge>{timerHabits.length} enabled</Badge>
@@ -255,6 +344,45 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
             Enable "Timer" on a habit (Edit habit → Optional → Enable timer) to track time here.
           </div>
         ) : null}
+      </Card>
+
+      <Card className="p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            Recent sessions
+          </div>
+        </div>
+
+        <div className="mt-3 space-y-2">
+          {!selectedHabit ? (
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">
+              Select a habit to see sessions.
+            </div>
+          ) : recentForSelected.length === 0 ? (
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">
+              No sessions yet — start a timer to log time.
+            </div>
+          ) : (
+            recentForSelected.map((s) => (
+              <div
+                key={s.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/70 bg-white/70 px-3 py-3 text-sm dark:border-zinc-800/70 dark:bg-zinc-950/50"
+              >
+                <div className="text-xs text-zinc-600 dark:text-zinc-300">
+                  {new Date(s.endedAt).toLocaleString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </div>
+                <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  {formatShort(s.durationSeconds)}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       </Card>
     </div>
   );
