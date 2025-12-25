@@ -7,6 +7,8 @@ import { Badge, Button, Card, Select } from "@/components/ui";
 const TRACKING_STORAGE_KEY = "gentle-tracking:v1";
 const SESSIONS_STORAGE_KEY = "gentle-sessions:v1";
 
+// Methods moved to hooks/useHabitTracking.ts: computeTotalSeconds
+// Helper format functions:
 function formatTime(totalSeconds: number) {
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
@@ -14,38 +16,6 @@ function formatTime(totalSeconds: number) {
   return h > 0
     ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
     : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-function newId() {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
-  return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function safeParseTracking(value: string | null): TrackingState | null {
-  if (!value) return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (!parsed || typeof parsed !== "object") return null;
-    return parsed as TrackingState;
-  } catch {
-    return null;
-  }
-}
-
-function safeParseSessions(value: string | null): HabitSession[] {
-  if (!value) return [];
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? (parsed as HabitSession[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function computeTotalSeconds(t: TrackingState, nowMs: number) {
-  if (!t.running || !t.startedAt) return Math.max(0, t.accumulatedSeconds);
-  const extra = Math.floor((nowMs - t.startedAt) / 1000);
-  return Math.max(0, t.accumulatedSeconds + extra);
 }
 
 function startOfLocalDayMs(d: Date) {
@@ -60,76 +30,32 @@ function formatShort(seconds: number) {
   return `${h}h ${String(mm).padStart(2, "0")}m`;
 }
 
-export default function TrackingScreen(props: { habits: Habit[] }) {
+export default function TrackingScreen(props: {
+  habits: Habit[];
+  tracking: TrackingState;
+  sessions: HabitSession[];
+  totalSeconds: number;
+  selectHabitToTrack: (id: string | null) => void;
+  startTimer: () => void;
+  pauseTimer: () => void;
+  stopAndSaveTimer: () => void;
+  resumeLastTimer: () => void;
+}) {
   const timerHabits = useMemo(() => props.habits.filter((h) => !!h.enableTimer), [props.habits]);
 
-  const [tracking, setTracking] = useState<TrackingState>(() => ({
-    selectedHabitId: null,
-    lastHabitId: null,
-    running: false,
-    startedAt: null,
-    accumulatedSeconds: 0,
-    updatedAt: Date.now(),
-  }));
-
-  const [sessions, setSessions] = useState<HabitSession[]>([]);
-  const [didHydrate, setDidHydrate] = useState(false);
-  const [didHydrateSessions, setDidHydrateSessions] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const fromStorage = safeParseTracking(localStorage.getItem(TRACKING_STORAGE_KEY));
-    if (fromStorage) {
-      // guard against corrupted shapes
-      setTracking({
-        selectedHabitId: fromStorage.selectedHabitId ?? null,
-        lastHabitId: fromStorage.lastHabitId ?? null,
-        running: Boolean(fromStorage.running),
-        startedAt: fromStorage.startedAt ?? null,
-        accumulatedSeconds: Number(fromStorage.accumulatedSeconds ?? 0),
-        updatedAt: Number(fromStorage.updatedAt ?? Date.now()),
-      });
-    }
-    setDidHydrate(true);
-  }, []);
-
-  useEffect(() => {
-    const fromStorage = safeParseSessions(localStorage.getItem(SESSIONS_STORAGE_KEY));
-    setSessions(fromStorage);
-    setDidHydrateSessions(true);
-  }, []);
-
-  useEffect(() => {
-    if (!didHydrate) return;
-    try {
-      localStorage.setItem(TRACKING_STORAGE_KEY, JSON.stringify(tracking));
-    } catch {}
-  }, [tracking, didHydrate]);
-
-  useEffect(() => {
-    if (!didHydrateSessions) return;
-    try {
-      localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
-    } catch {}
-  }, [sessions, didHydrateSessions]);
-
-  useEffect(() => {
-    if (!tracking.running) return;
-    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [tracking.running]);
+  // Removed internal state and effects. Using props.
 
   const selectedHabit = useMemo(() => {
-    if (!tracking.selectedHabitId) return null;
-    return props.habits.find((h) => h.id === tracking.selectedHabitId) ?? null;
-  }, [props.habits, tracking.selectedHabitId]);
+    if (!props.tracking.selectedHabitId) return null;
+    return props.habits.find((h) => h.id === props.tracking.selectedHabitId) ?? null;
+  }, [props.habits, props.tracking.selectedHabitId]);
 
-  const totalSeconds = computeTotalSeconds(tracking, nowMs);
+  // totalSeconds passed as prop
 
   const selectedHabitSessions = useMemo(() => {
-    if (!tracking.selectedHabitId) return [];
-    return sessions.filter((s) => s.habitId === tracking.selectedHabitId);
-  }, [sessions, tracking.selectedHabitId]);
+    if (!props.tracking.selectedHabitId) return [];
+    return props.sessions.filter((s) => s.habitId === props.tracking.selectedHabitId);
+  }, [props.sessions, props.tracking.selectedHabitId]);
 
   const timeTotals = useMemo(() => {
     const now = new Date();
@@ -143,7 +69,7 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
       let weekSeconds = 0;
       let allSeconds = 0;
 
-      for (const s of sessions) {
+      for (const s of props.sessions) {
         if (s.habitId !== habitId) continue;
         allSeconds += s.durationSeconds;
 
@@ -155,75 +81,11 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
       return { todaySeconds, weekSeconds, allSeconds };
     };
 
-    return forHabit(tracking.selectedHabitId);
-  }, [sessions, tracking.selectedHabitId]);
+    return forHabit(props.tracking.selectedHabitId);
+  }, [props.sessions, props.tracking.selectedHabitId]);
 
-  function selectHabit(id: string | null) {
-    setTracking((t) => ({
-      ...t,
-      selectedHabitId: id,
-      updatedAt: Date.now(),
-    }));
-  }
-
-  function start() {
-    if (!tracking.selectedHabitId) return;
-    if (tracking.running) return;
-    setTracking((t) => ({
-      ...t,
-      running: true,
-      startedAt: Date.now(),
-      lastHabitId: t.selectedHabitId,
-      updatedAt: Date.now(),
-    }));
-  }
-
-  function pause() {
-    if (!tracking.running) return;
-    setTracking((t) => {
-      const now = Date.now();
-      const nextTotal = computeTotalSeconds(t, now);
-      return {
-        ...t,
-        running: false,
-        startedAt: null,
-        accumulatedSeconds: nextTotal,
-        updatedAt: now,
-      };
-    });
-  }
-
-  function stopAndSave() {
-    if (!tracking.selectedHabitId) return;
-
-    const endedAt = Date.now();
-    const durationSeconds = computeTotalSeconds(tracking, endedAt);
-
-    if (durationSeconds > 0) {
-      const next: HabitSession = {
-        id: newId(),
-        habitId: tracking.selectedHabitId,
-        startedAt: endedAt - durationSeconds * 1000,
-        endedAt,
-        durationSeconds,
-      };
-      setSessions((prev) => [next, ...prev].slice(0, 200));
-    }
-
-    setTracking((t) => ({
-      ...t,
-      running: false,
-      startedAt: null,
-      accumulatedSeconds: 0,
-      lastHabitId: t.selectedHabitId,
-      updatedAt: endedAt,
-    }));
-  }
-
-  function resumeLast() {
-    if (!tracking.lastHabitId) return;
-    selectHabit(tracking.lastHabitId);
-  }
+  // Actions now just call props
+  // selectHabit, start, pause, stopAndSave, resumeLast
 
   const recentForSelected = useMemo(
     () => selectedHabitSessions.slice(0, 8),
@@ -242,14 +104,14 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
               Track time only when it helps. Sessions save on this device.
             </div>
           </div>
-          <Badge tone={tracking.running ? "active" : "neutral"}>
-            {tracking.running ? "Running" : "Ready"}
+          <Badge tone={props.tracking.running ? "active" : "neutral"}>
+            {props.tracking.running ? "Running" : "Ready"}
           </Badge>
         </div>
 
         <div className="mt-3">
           <div className="text-[42px] font-semibold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-100">
-            {formatTime(totalSeconds)}
+            {formatTime(props.totalSeconds)}
           </div>
           <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             {selectedHabit ? `For: ${selectedHabit.name}` : "Choose a timer-enabled habit to begin."}
@@ -259,22 +121,22 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
         <div className="mt-4 grid grid-cols-3 gap-2">
           <Button
             variant="primary"
-            onClick={start}
-            disabled={!tracking.selectedHabitId || tracking.running}
-            title={!tracking.selectedHabitId ? "Select a habit to track" : undefined}
+            onClick={props.startTimer}
+            disabled={!props.tracking.selectedHabitId || props.tracking.running}
+            title={!props.tracking.selectedHabitId ? "Select a habit to track" : undefined}
           >
             Start
           </Button>
-          <Button variant="secondary" onClick={pause} disabled={!tracking.running}>
+          <Button variant="secondary" onClick={props.pauseTimer} disabled={!props.tracking.running}>
             Pause
           </Button>
-          <Button variant="ghost" onClick={stopAndSave} disabled={!tracking.selectedHabitId}>
+          <Button variant="ghost" onClick={props.stopAndSaveTimer} disabled={!props.tracking.selectedHabitId}>
             Stop
           </Button>
         </div>
 
         <div className="mt-3 flex gap-2">
-          <Button size="sm" variant="ghost" onClick={resumeLast} disabled={!tracking.lastHabitId}>
+          <Button size="sm" variant="ghost" onClick={props.resumeLastTimer} disabled={!props.tracking.lastHabitId}>
             Resume last
           </Button>
           {selectedHabit?.timerTargetMinutes ? (
@@ -327,8 +189,8 @@ export default function TrackingScreen(props: { habits: Habit[] }) {
 
         <div className="mt-3">
           <Select
-            value={tracking.selectedHabitId ?? "none"}
-            onChange={(e) => selectHabit(e.target.value === "none" ? null : e.target.value)}
+            value={props.tracking.selectedHabitId ?? "none"}
+            onChange={(e) => props.selectHabitToTrack(e.target.value === "none" ? null : e.target.value)}
           >
             <option value="none">Choose a timer-enabled habit…</option>
             {timerHabits.map((h) => (

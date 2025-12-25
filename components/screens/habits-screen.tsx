@@ -66,7 +66,9 @@ function toFrequency(d: HabitDraft): HabitFrequency {
 
 export default function HabitsScreen(props: {
   habits: Habit[];
-  setHabits: Dispatch<SetStateAction<Habit[]>>;
+  addHabit: (h: Habit) => void;
+  updateHabit: (id: string, updates: Partial<Habit>) => void;
+  deleteHabit: (id: string) => void;
 }) {
   const [openHabitModal, setOpenHabitModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -128,16 +130,7 @@ export default function HabitsScreen(props: {
     };
 
     if (editingId) {
-      props.setHabits((hs) =>
-        hs.map((h) =>
-          h.id === editingId
-            ? {
-                ...h,
-                ...nextBase,
-              }
-            : h
-        )
-      );
+      props.updateHabit(editingId, nextBase);
     } else {
       const newHabit: Habit = {
         id: newId(),
@@ -145,17 +138,16 @@ export default function HabitsScreen(props: {
         createdAt: now,
         ...nextBase,
       };
-      props.setHabits((hs) => [newHabit, ...hs]);
+      props.addHabit(newHabit);
     }
 
     setOpenHabitModal(false);
   }
 
   function onDelete(id: string) {
-    const h = props.habits.find((x) => x.id === id);
-    const ok = window.confirm(`Delete "${h?.name ?? "this habit"}"? This can't be undone.`);
-    if (!ok) return;
-    props.setHabits((hs) => hs.filter((x) => x.id !== id));
+    // MVP: No confirm dialog to avoid window.confirm (browser API).
+    // Future: Add custom modal confirm.
+    props.deleteHabit(id);
   }
 
   function toggleDay(day: Weekday) {

@@ -21,7 +21,8 @@ function toISODate(d: Date) {
 export default function CalendarScreen(props: {
   habits: Habit[];
   progressByDate: Record<string, DayProgress>;
-  setProgressByDate: Dispatch<SetStateAction<Record<string, DayProgress>>>;
+  toggleHabitForDate: (date: string, habitId: string) => void;
+  saveDayNote: (date: string, note: string | null) => void;
 }) {
   const today = useMemo(() => new Date(), []);
   const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
@@ -71,31 +72,7 @@ export default function CalendarScreen(props: {
 
   function toggleDay(iso: string) {
     if (!selectedHabitId) return;
-
-    props.setProgressByDate((prev) => {
-      const existing = prev[iso];
-      const completed = existing?.completedHabitIds ?? [];
-      const has = completed.includes(selectedHabitId);
-
-      const nextCompleted = has
-        ? completed.filter((id) => id !== selectedHabitId)
-        : [...completed, selectedHabitId];
-
-      const nextEntry: DayProgress = {
-        completedHabitIds: nextCompleted,
-        note: existing?.note ?? null,
-        updatedAt: Date.now(),
-      };
-
-      // keep storage light: remove empty entries
-      if (nextEntry.completedHabitIds.length === 0 && !nextEntry.note) {
-        const next = { ...prev };
-        delete next[iso];
-        return next;
-      }
-
-      return { ...prev, [iso]: nextEntry };
-    });
+    props.toggleHabitForDate(iso, selectedHabitId);
   }
 
   function openNoteFor(iso: string) {
@@ -108,27 +85,7 @@ export default function CalendarScreen(props: {
     if (!noteDayISO) return;
     const trimmed = noteDraft.trim();
     const nextNote = trimmed ? trimmed : null;
-
-    props.setProgressByDate((prev) => {
-      const existing = prev[noteDayISO];
-      const completed = existing?.completedHabitIds ?? [];
-
-      if (completed.length === 0 && !nextNote) {
-        const next = { ...prev };
-        delete next[noteDayISO];
-        return next;
-      }
-
-      return {
-        ...prev,
-        [noteDayISO]: {
-          completedHabitIds: completed,
-          note: nextNote,
-          updatedAt: Date.now(),
-        },
-      };
-    });
-
+    props.saveDayNote(noteDayISO, nextNote);
     setNoteOpen(false);
   }
 

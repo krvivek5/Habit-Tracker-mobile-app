@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { DayProgress, Habit, HabitSession } from "@/components/types";
+import type { DayProgress, Habit, HabitSession, Weekday } from "@/components/types";
 import { Badge, Card } from "@/components/ui";
 
 function toISODate(d: Date) {
@@ -75,13 +75,9 @@ function formatShort(seconds: number) {
 export default function InsightsScreen(props: {
   habits: Habit[];
   progressByDate: Record<string, DayProgress>;
+  sessions: HabitSession[];
 }) {
   const today = useMemo(() => new Date(), []);
-  const [sessions, setSessions] = useState<HabitSession[]>([]);
-
-  useEffect(() => {
-    setSessions(safeParseSessions(localStorage.getItem(SESSIONS_STORAGE_KEY)));
-  }, []);
 
   const timeMetrics = useMemo(() => {
     const now = new Date();
@@ -93,7 +89,7 @@ export default function InsightsScreen(props: {
 
     const byHabitWeek: Record<string, number> = {};
 
-    for (const s of sessions) {
+    for (const s of props.sessions) {
       if (s.endedAt >= todayStart) todaySeconds += s.durationSeconds;
       if (s.endedAt >= weekStart) {
         weekSeconds += s.durationSeconds;
@@ -111,7 +107,7 @@ export default function InsightsScreen(props: {
       .slice(0, 3);
 
     return { todaySeconds, weekSeconds, top };
-  }, [sessions, props.habits]);
+  }, [props.sessions, props.habits]);
 
   const metrics = useMemo(() => {
     const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
